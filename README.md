@@ -287,7 +287,7 @@ With that configuration:
 
 Existing installations should add those keys to `~/.config/chezmoi/chezmoi.toml` and then run `chezmoi apply`.
 
-Work-only shell aliases and Ghostty commands live in a private work profile rather than this repo. Set `work_profile_op_document` to the title or ID of a 1Password document holding YAML with `zsh` (rendered to `~/.oh-my-zsh-custom/work.zsh`) and `ghosttyCommands` (same format as `.chezmoidata/ghostty.yaml`), and optionally `work_profile_op_account` to the 1Password account that holds it. `dotfiles-work-profile-sync` copies the document to `work-profile.yaml` next to `chezmoi.toml`, and `chezmoi apply` renders from that copy, so applying never needs 1Password. Run the sync after editing the document. Without `work_profile_op_document`, neither file carries work content.
+Work-only shell aliases and Ghostty commands live in a private work profile rather than this repo. Set `work_profile_op_document` to the title or ID of a 1Password document holding YAML with `zsh` (rendered to `~/.oh-my-zsh-custom/work.zsh`), `ghosttyCommands` (same format as `.chezmoidata/ghostty.yaml`) and `actionsRing` (merged over `.chezmoidata/actions-ring.yaml`), and optionally `work_profile_op_account` to the 1Password account that holds it. `dotfiles-work-profile-sync` copies the document to `work-profile.yaml` next to `chezmoi.toml`, and `chezmoi apply` renders from that copy, so applying never needs 1Password. Run the sync after editing the document. Without `work_profile_op_document`, neither file carries work content.
 
 ## Public-safe environment pointers
 
@@ -366,6 +366,10 @@ If `~/.apps/vscode` was previously added to chezmoi source state by mistake, rem
 ```bash
 chezmoi forget --force ~/.apps/vscode
 ```
+
+## Logi Actions Ring
+
+On a macOS desktop, `.chezmoidata/actions-ring.yaml` defines the MX Master 4 Actions Ring: the General ring, one ring per listed app, the folders their slots open, and an Apps folder shared at 9 o'clock on every ring. Each slot names a shortcut, key sequence, app, link, text, folder, Logi builtin or Ghostty command, plus a label and a [Tabler](https://tabler.io/icons) icon vendored under `~/.local/share/dotfiles/actions-ring/icons`. `chezmoi apply` runs `dotfiles-actions-ring-sync` when the layout, icons or work profile change. It backs up the touched Logi profiles to `~/.local/state/logi-plugin-backups`, pauses Logi Options+ for a few seconds, and owns each listed ring whole; apps not listed keep their Logi rings. Add a new app in Logi Options+ before listing it. Run `dotfiles-actions-ring-sync --dry-run` to see what would change.
 
 ## Chezmoi scripts
 

@@ -13,6 +13,7 @@ Resolution order:
 Recognised keys:
   zsh              text rendered to ~/.oh-my-zsh-custom/work.zsh
   ghosttyCommands  entries in the .chezmoidata/ghostty.yaml format
+  actionsRing      merged over .chezmoidata/actions-ring.yaml
 
 Returns JSON.
 
@@ -30,8 +31,8 @@ Usage: {{ $work := includeTemplate "work-profile" . | fromJson }}
 {{-   end -}}
 {{- end -}}
 {{- range $key, $_ := $profile -}}
-{{-   if not (has $key (list "zsh" "ghosttyCommands")) -}}
-{{-     fail (printf "work profile: unknown key %q, expected zsh or ghosttyCommands" $key) -}}
+{{-   if not (has $key (list "zsh" "ghosttyCommands" "actionsRing")) -}}
+{{-     fail (printf "work profile: unknown key %q, expected zsh, ghosttyCommands or actionsRing" $key) -}}
 {{-   end -}}
 {{- end -}}
 {{- $profile | toJson -}}

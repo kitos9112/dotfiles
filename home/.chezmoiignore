@@ -37,6 +37,11 @@
 # weight.
 .config/iterm2
 .config/iterm2/**
+
+# The Logi Actions Ring (MX Master 4) is configured only on a macOS desktop.
+.local/bin/dotfiles-actions-ring-sync
+.local/share/dotfiles/actions-ring
+.local/share/dotfiles/actions-ring/**
 {{ end -}}
 
 {{ if ne .chezmoi.os "darwin" -}}

@@ -1,0 +1,703 @@
+#!/usr/bin/env python3
+"""dotfiles-actions-ring-sync: write the dotfiles Actions Ring layouts into Logi.
+
+Reads the spec chezmoi renders from .chezmoidata/actions-ring.yaml and the
+private work profile, then rewrites each listed app's ring in Logi Plugin
+Service: its eight slots, the folders they open, macros and icons. Whatever it
+wrote before is replaced; everything else in a profile is left alone. Touched
+app folders are backed up first, and Logi Options+ and Logi Plugin Service are
+paused while the files change.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import copy
+import datetime
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+POSITIONS = ["12", "1:30", "3", "4:30", "6", "7:30", "9", "10:30"]
+MARKER = "Managed by dotfiles-actions-ring-sync"
+ID_NAMESPACE = uuid.UUID("b6a3c1e2-4d5f-4a7b-8c9d-0e1f2a3b4c5d")
+KEY_SEP = "#¤%&+?"
+ACTIONS = ("keys", "sequence", "app", "url", "text", "folder", "builtin", "ghostty")
+SLOT_FIELDS = {"label", "icon", "accent"}
+ACCENTS = {"": "#E2E2E2", "folder": "#AFA9EC", "work": "#F0997B"}
+HYPER = "cmd+ctrl+alt+shift"
+ICON_PX = 128
+FONT = "EB Garamond"
+WHITE = 0xFFFFFFFF
+BLACK = 0xFF000000
+
+PLUGIN_SERVICE = "LogiPluginService.app/Contents/MacOS/LogiPluginService$"
+PLUGIN_SERVICE_BUNDLE = "com.logi.pluginservice"
+OPTIONS_AGENT = "com.logi.cp-dev-mgr"
+OPTIONS_PLIST = "/Library/LaunchAgents/com.logi.optionsplus.plist"
+
+# name: (Logi key, display, macOS virtual key code, character typed)
+KEYS = {
+    c: (f"Key{c.upper()}", c.upper(), code, c)
+    for c, code in zip(
+        "abcdefghijklmnopqrstuvwxyz",
+        [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6],
+    )
+}
+KEYS.update(
+    {d: (f"Key{d}", d, code, d) for d, code in zip("1234567890", [18, 19, 20, 21, 23, 22, 26, 28, 25, 29])}
+)
+KEYS.update(
+    {
+        "return": ("Return", "Return", 36, "\r"),
+        "space": ("Space", "Space", 49, " "),
+        "comma": ("Comma", ",", 43, ","),
+        "period": ("Period", ".", 47, "."),
+        "left": ("ArrowLeft", "Left", 123, ""),
+        "right": ("ArrowRight", "Right", 124, ""),
+        "down": ("ArrowDown", "Down", 125, ""),
+        "up": ("ArrowUp", "Up", 126, ""),
+    }
+)
+# name: (Logi modifier, display, CGEventFlags with the left-hand device bit), in Logi's order
+MODIFIERS = {
+    "cmd": ("ControlOrCommand", "Cmd", 0x100008),
+    "ctrl": ("Control", "Ctrl", 0x40001),
+    "alt": ("AltOrOption", "Opt", 0x80020),
+    "shift": ("Shift", "Shift", 0x20002),
+}
+MODIFIER_ALIASES = {"command": "cmd", "super": "cmd", "control": "ctrl", "opt": "alt", "option": "alt"}
+DISPLAY_ORDER = ("cmd", "alt", "ctrl", "shift")
+SHIFTED = {
+    "com.apple.keylayout.Spanish-ISO": dict(zip("1234567890,.", "!\"·$%&/()=;:")),
+    "com.apple.keylayout.US": dict(zip("1234567890,.", "!@#$%^&*()<>")),
+}
+
+
+class SpecError(Exception):
+    """The spec is invalid; nothing was written."""
+
+
+class SyncError(Exception):
+    """Logi could not be updated safely."""
+
+
+def guid(*parts: str) -> str:
+    return uuid.uuid5(ID_NAMESPACE, "/".join(parts)).hex.upper()
+
+
+def encode_keys(combo: str, layout: dict) -> tuple[str, str]:
+    parts = [p.strip().lower() for p in str(combo).split("+")]
+    *mods, key = parts
+    if key not in KEYS:
+        raise SpecError(f"unknown key {key!r} in {combo!r}; known keys: {', '.join(sorted(KEYS))}")
+    mods = [MODIFIER_ALIASES.get(m, m) for m in mods]
+    for mod in mods:
+        if mod not in MODIFIERS:
+            raise SpecError(f"unknown modifier {mod!r} in {combo!r}; use cmd, ctrl, alt or shift")
+    if len(set(mods)) != len(mods):
+        raise SpecError(f"repeated modifier in {combo!r}")
+    logi_key, display_key, code, char = KEYS[key]
+    letter = len(key) == 1 and key.isalpha()
+    if "ctrl" in mods:
+        char = chr(ord(key) - 96) if letter else ""
+    elif "cmd" in mods:
+        pass
+    elif "shift" in mods:
+        char = char.upper() if letter else SHIFTED.get(layout["id"], {}).get(char, "")
+    spec = "+".join([MODIFIERS[m][0] for m in MODIFIERS if m in mods] + [logi_key])
+    display = "+".join([MODIFIERS[m][1] for m in DISPLAY_ORDER if m in mods] + [display_key])
+    flags = sum(MODIFIERS[m][2] for m in mods)
+    tail = KEY_SEP.join([f"mac-{code}", str(flags), char, layout["id"]])
+    return f"{spec}___{layout['lcid']}___{display}___{tail}", display
+
+
+# --- spec -------------------------------------------------------------------
+
+
+def load_spec(path: Path) -> dict:
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SpecError(f"{path} is missing; run chezmoi apply first") from None
+    except json.JSONDecodeError as exc:
+        raise SpecError(f"{path} is not valid JSON: {exc}") from None
+    layout = spec.get("keyboardLayout") or {}
+    if not layout.get("id") or not isinstance(layout.get("lcid"), int):
+        raise SpecError("keyboardLayout needs an id and a numeric lcid")
+    for section in ("shared", "folders", "rings"):
+        if not isinstance(spec.get(section) or {}, dict):
+            raise SpecError(f"{section} must be a table")
+    for name, ring in (spec.get("rings") or {}).items():
+        if not isinstance(ring, dict) or not ring.get("app"):
+            raise SpecError(f"ring {name} needs an app")
+    return spec
+
+
+def check_position(pos: str, where: str) -> int:
+    if pos not in POSITIONS:
+        raise SpecError(f"{where}: position {pos!r} is not one of {', '.join(POSITIONS)}")
+    return POSITIONS.index(pos)
+
+
+class Resolver:
+    def __init__(self, spec: dict, icons_dir: Path):
+        self.spec = spec
+        self.icons_dir = icons_dir
+        self.commands = {}
+        for command in spec.get("ghosttyCommands") or []:
+            key = str(command.get("key", ""))
+            if key in self.commands:
+                raise SpecError(f"Ghostty command key {key!r} is used twice")
+            self.commands[key] = command
+
+    def slot(self, raw: dict, where: str) -> dict:
+        if not isinstance(raw, dict):
+            raise SpecError(f"{where}: a slot must be a table")
+        unknown = set(raw) - set(ACTIONS) - SLOT_FIELDS
+        if unknown:
+            raise SpecError(f"{where}: unknown field(s) {', '.join(sorted(unknown))}")
+        kinds = [k for k in ACTIONS if k in raw]
+        if len(kinds) != 1:
+            raise SpecError(f"{where}: needs exactly one of {', '.join(ACTIONS)}; found {', '.join(kinds) or 'none'}")
+        kind = kinds[0]
+        slot = {
+            "kind": kind,
+            "value": raw[kind],
+            "label": str(raw.get("label") or ""),
+            "icon": str(raw.get("icon") or ""),
+            "accent": str(raw.get("accent") or ""),
+        }
+        if kind == "ghostty":
+            command = self.commands.get(str(raw[kind]))
+            if command is None:
+                raise SpecError(f"{where}: no Ghostty command has key {raw[kind]!r}")
+            slot["kind"] = "keys"
+            slot["value"] = f"{HYPER}+{command['key']}"
+            slot["label"] = slot["label"] or command.get("label") or command["key"]
+            slot["icon"] = slot["icon"] or command.get("icon") or "terminal"
+            slot["accent"] = slot["accent"] or ("work" if command.get("work") else "")
+        if kind == "sequence" and (not isinstance(slot["value"], list) or not slot["value"]):
+            raise SpecError(f"{where}: sequence must be a non-empty list of shortcuts")
+        for combo in slot["value"] if kind == "sequence" else [slot["value"]] if slot["kind"] == "keys" else []:
+            try:
+                encode_keys(combo, self.spec["keyboardLayout"])
+            except SpecError as exc:
+                raise SpecError(f"{where}: {exc}") from None
+        if not slot["label"]:
+            raise SpecError(f"{where}: label is required")
+        if slot["accent"] not in ACCENTS:
+            raise SpecError(f"{where}: accent must be folder or work")
+        if not (self.icons_dir / f"{slot['icon']}.svg").is_file():
+            raise SpecError(f"{where}: icon {slot['icon']!r} is not in {self.icons_dir}")
+        return slot
+
+    def folder(self, name: str) -> dict:
+        folder = (self.spec.get("folders") or {}).get(name)
+        if folder is None:
+            raise SpecError(f"folder {name!r} is not defined")
+        if folder.get("fromGhosttyCommands"):
+            commands = sorted(self.commands.values(), key=lambda c: str(c["key"]))
+            if len(commands) > len(POSITIONS):
+                print(f"warning: folder {name} shows the first {len(POSITIONS)} Ghostty commands only", file=sys.stderr)
+            raw = {pos: {"ghostty": c["key"]} for pos, c in zip(POSITIONS, commands)}
+        else:
+            raw = folder.get("slots") or {}
+        slots = {}
+        for pos, entry in raw.items():
+            where = f"folder {name} at {pos}"
+            check_position(pos, where)
+            slot = self.slot(entry, where)
+            if slot["kind"] == "folder":
+                raise SpecError(f"{where}: a folder cannot open another folder")
+            slots[pos] = slot
+        return slots
+
+    def ring(self, name: str) -> dict:
+        ring = self.spec["rings"][name]
+        raw = dict(ring.get("slots") or {})
+        for pos, entry in (self.spec.get("shared") or {}).items():
+            if pos in raw:
+                raise SpecError(f"ring {name}: position {pos} clashes with the shared slot")
+            raw[pos] = entry
+        slots = {}
+        for pos, entry in raw.items():
+            where = f"ring {name} at {pos}"
+            check_position(pos, where)
+            slots[pos] = self.slot(entry, where)
+        return slots
+
+
+# --- Logi profile entries ---------------------------------------------------
+
+
+def keyboard_action(name: str, keyboard_key: str, label: str) -> dict:
+    return {
+        "$type": "Loupedeck.Service.ApplicationProfileCommand, LoupedeckService",
+        "isCommand": True,
+        "name": name,
+        "templateActionName": "$@Generic___@KeyboardKey",
+        "actionParameters": {
+            "$type": "Loupedeck.ActionEditorActionParameters, PluginApi",
+            "parameters": {"$type": "Loupedeck.StringDictionaryNoCase, PluginApi", "keyboardKey": keyboard_key},
+            "count": 1,
+        },
+        "displayName": label,
+        "description": MARKER,
+        "groupName": "",
+        "superGroupName": "@macro",
+        "isProfileAction": True,
+        "isMultiState": False,
+        "isResetCommand": False,
+        "adjustmentName": None,
+        "states": None,
+    }
+
+
+def folder_action(name: str, label: str) -> dict:
+    action = keyboard_action(name, "", label)
+    action["templateActionName"] = "$@Generic___@OpenFolder"
+    action["actionParameters"]["parameters"] = {
+        "$type": "Loupedeck.StringDictionaryNoCase, PluginApi",
+        "folderName": "",
+    }
+    return action
+
+
+def macro_step(name: str, template: str, parameters: dict) -> dict:
+    return {
+        "$type": "Loupedeck.Service.MacroActionEditorCommand, LoupedeckService",
+        "name": name,
+        "templateName": template,
+        "actionParameters": {
+            "$type": "System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib],"
+            "[System.String, System.Private.CoreLib]], System.Private.CoreLib",
+            **parameters,
+        },
+    }
+
+
+def macro(name: str, label: str, steps: list, actions: list, mode: str) -> dict:
+    return {
+        "$type": "Loupedeck.Service.ApplicationProfileMacroCommand, LoupedeckService",
+        "isCommand": True,
+        "name": name,
+        "displayName": label,
+        "description": MARKER,
+        "groupName": "",
+        "superGroupName": "@macro",
+        "supportedOs": "All",
+        "supportedModes": [mode],
+        "showAsSingleAction": True,
+        "actionEditorCommands": steps,
+        "isMultiState": False,
+        "actions": actions,
+    }
+
+
+def control(control_id: int, action: str | None) -> dict:
+    return {
+        "$type": "Loupedeck.Service.Devices.Loupedeck7Devices.ProfileLayoutControl7, LoupedeckService",
+        "controlId": control_id,
+        "pressAction": action,
+        "rotateAction": None,
+    }
+
+
+def folder_page(name: str, label: str, controls: list) -> dict:
+    return {
+        "$type": "Loupedeck.Service.Devices.Loupedeck7Devices.ProfileLayoutPage7, LoupedeckService",
+        "name": name,
+        "displayName": label,
+        "description": MARKER,
+        "controls": controls,
+    }
+
+
+class Plan:
+    def __init__(self, resolver: Resolver, layout: dict, delay: int, mode: str):
+        self.resolver = resolver
+        self.layout = layout
+        self.delay = delay
+        self.mode = mode
+        self.controls: dict[int, str] = {}
+        self.profile_actions: list = []
+        self.macros: list = []
+        self.folder_pages: list = []
+        self.icons: dict[str, tuple] = {}
+        self.summary: dict[int, str] = {}
+
+    def add(self, slot: dict, scope: str, pos: str) -> str:
+        kind, value, label = slot["kind"], slot["value"], slot["label"]
+        if kind == "builtin":
+            ref = str(value)
+        elif kind == "keys":
+            keyboard_key, _ = encode_keys(value, self.layout)
+            ref = f"$@Generic___@ProfileAction___{guid(scope, pos)}"
+            self.profile_actions.append(keyboard_action(ref, keyboard_key, label))
+        elif kind == "folder":
+            page = guid("folder", str(value))
+            ref = f"$@Generic___@ProfileAction___{page}"
+            if all(p["name"] != page for p in self.folder_pages):
+                self.profile_actions.append(folder_action(ref, label))
+                controls = [
+                    control(POSITIONS.index(fpos), self.add(fslot, f"folder:{value}", fpos))
+                    for fpos, fslot in sorted(self.resolver.folder(str(value)).items(), key=lambda i: POSITIONS.index(i[0]))
+                ]
+                self.folder_pages.append(folder_page(page, label, controls))
+        else:
+            name = guid(scope, pos)
+            steps, actions = [], []
+            if kind == "app":
+                actions = [f"$@Generic___@ExecuteApplication___{os.path.expanduser(str(value))}||"]
+            elif kind == "url":
+                actions = [f"$@Generic___@ExecuteApplication___{value}"]
+            elif kind == "text":
+                step = guid(scope, pos, "text")
+                steps = [macro_step(step, "$@Generic___@SendText", {"text": str(value), "useClipboard": "false"})]
+                actions = [step]
+            elif kind == "sequence":
+                for index, combo in enumerate(value):
+                    if index:
+                        actions.append(f"$@Generic___@Sleep___{self.delay}")
+                    step = guid(scope, pos, f"step{index}")
+                    keyboard_key, _ = encode_keys(combo, self.layout)
+                    steps.append(macro_step(step, "$@Generic___@KeyboardKey", {"keyboardKey": keyboard_key}))
+                    actions.append(step)
+            self.macros.append(macro(name, label, steps, actions, self.mode))
+            ref = f"$@Generic___@Macro___{name}"
+        self.icons[ref] = (slot["icon"], label, slot["accent"])
+        return ref
+
+
+# --- icons ------------------------------------------------------------------
+
+
+class IconRenderer:
+    def __init__(self, icons_dir: Path, rsvg: str | None):
+        self.icons_dir = icons_dir
+        self.rsvg = rsvg
+        self.cache: dict[tuple, str] = {}
+
+    def image(self, icon: str, accent: str) -> str:
+        key = (icon, accent)
+        if key not in self.cache:
+            svg = (self.icons_dir / f"{icon}.svg").read_text(encoding="utf-8")
+            svg = svg.replace('stroke="currentColor"', f'stroke="{ACCENTS[accent]}"')
+            data = svg.encode()
+            if self.rsvg:
+                data = subprocess.run(
+                    [self.rsvg, "-w", str(ICON_PX), "-h", str(ICON_PX)],
+                    input=data,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+            self.cache[key] = base64.b64encode(data).decode()
+        return self.cache[key]
+
+    def ict(self, icon: str, label: str, accent: str) -> bytes:
+        document = {
+            "backgroundColor": BLACK,
+            "items": [
+                {
+                    "image": self.image(icon, accent),
+                    "imageFileName": None,
+                    "imageColor": WHITE,
+                    "imageRotation": "None",
+                    "isVisible": True,
+                    "itemType": "Image",
+                    "area": {"x": 17, "y": 0, "width": 65, "height": 65},
+                },
+                {
+                    "text": label,
+                    "originalText": None,
+                    "textColor": WHITE,
+                    "fontSize": 5,
+                    "fontName": FONT,
+                    "isVisible": True,
+                    "itemType": "Text",
+                    "area": {"x": 0, "y": 79, "width": 100, "height": 16},
+                },
+            ],
+        }
+        return json.dumps(document, indent=4, ensure_ascii=False).encode()
+
+
+# --- Logi files -------------------------------------------------------------
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def dump_json(document: dict) -> bytes:
+    return json.dumps(document, indent=4, ensure_ascii=False).encode()
+
+
+def find_app_dir(root: Path, app: str) -> Path | None:
+    if (root / app).is_dir():
+        return root / app
+    for info in sorted(root.glob("*/ApplicationInfo.json")):
+        try:
+            if read_json(info).get("processOrBundleName") == app:
+                return info.parent
+        except (OSError, json.JSONDecodeError):
+            continue
+    return None
+
+
+def only_profile(app_dir: Path) -> Path:
+    profiles = sorted(p.parent for p in app_dir.glob("Profiles/*/ProfileInfo.json"))
+    if len(profiles) != 1:
+        found = ", ".join(p.name for p in profiles) or "none"
+        raise SyncError(f"{app_dir.name} needs exactly one Logi profile, found {found}")
+    return profiles[0]
+
+
+def home_page(profile: dict) -> dict:
+    mode = profile["layout"]["layoutModes"][0]
+    workspaces = mode["workspaces"]
+    home = next((w for w in workspaces if w["name"] == mode.get("homeWorkspaceName")), workspaces[0])
+    return home["pressPages"][0]
+
+
+def action_names(profile: dict) -> dict[str, str]:
+    names = {a["name"]: a.get("displayName") or a["name"] for a in profile.get("profileActions") or []}
+    for m in profile.get("macroCommands") or []:
+        names[f"$@Generic___@Macro___{m['name']}"] = m.get("displayName") or m["name"]
+    return names
+
+
+def apply_plan(profile: dict, plan: Plan) -> tuple[dict, set, list]:
+    new = copy.deepcopy(profile)
+    managed = {a["name"] for a in new.get("profileActions") or [] if a.get("description") == MARKER}
+    managed |= {
+        f"$@Generic___@Macro___{m['name']}" for m in new.get("macroCommands") or [] if m.get("description") == MARKER
+    }
+    new["profileActions"] = [
+        a for a in new.get("profileActions") or [] if a.get("description") != MARKER
+    ] + plan.profile_actions
+    new["macroCommands"] = [m for m in new.get("macroCommands") or [] if m.get("description") != MARKER] + plan.macros
+    pages = new["layout"].get("folderPages") or []
+    new["layout"]["folderPages"] = [p for p in pages if p.get("description") != MARKER] + plan.folder_pages
+
+    names = action_names(profile)
+    page = home_page(new)
+    by_id = {c["controlId"]: c for c in page["controls"]}
+    notes = []
+    for control_id, pos in enumerate(POSITIONS):
+        current = by_id.get(control_id, {}).get("pressAction")
+        wanted = plan.controls.get(control_id)
+        if current and current != wanted and current not in managed:
+            notes.append(f"{pos} o'clock: replacing {names.get(current, current)!r}, set outside the sync")
+        if control_id in by_id:
+            by_id[control_id]["pressAction"] = wanted
+        else:
+            by_id[control_id] = control(control_id, wanted)
+    page["controls"] = [by_id[i] for i in sorted(by_id)]
+    return new, managed, notes
+
+
+def backup(app_dirs: list[Path], backup_root: Path) -> Path:
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = backup_root / stamp
+    attempt = 1
+    while target.exists():
+        attempt += 1
+        target = backup_root / f"{stamp}-{attempt}"
+    target.mkdir(parents=True)
+    for app_dir in app_dirs:
+        shutil.copytree(app_dir, target / app_dir.name, symlinks=True)
+    return target
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+# --- services ---------------------------------------------------------------
+
+
+def run(*command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+def plugin_service_pids() -> list[int]:
+    result = run("pgrep", "-f", PLUGIN_SERVICE)
+    return [int(p) for p in result.stdout.split()]
+
+
+def wait_for(condition, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.5)
+    return condition()
+
+
+@contextlib.contextmanager
+def paused_services(enabled: bool):
+    if not enabled:
+        yield
+        return
+    domain = f"gui/{os.getuid()}"
+    agent_loaded = run("launchctl", "print", f"{domain}/{OPTIONS_AGENT}").returncode == 0
+    try:
+        if agent_loaded:
+            run("launchctl", "bootout", f"{domain}/{OPTIONS_AGENT}")
+        for pid in plugin_service_pids():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        if not wait_for(lambda: not plugin_service_pids(), 15):
+            raise SyncError("Logi Plugin Service did not stop; nothing was written")
+        time.sleep(2)
+        if plugin_service_pids():
+            raise SyncError("Logi Plugin Service restarted on its own; nothing was written")
+        yield
+    finally:
+        if agent_loaded:
+            run("launchctl", "bootstrap", domain, OPTIONS_PLIST)
+        if not wait_for(plugin_service_pids, 15):
+            run("open", "-g", "-b", PLUGIN_SERVICE_BUNDLE)
+
+
+# --- main -------------------------------------------------------------------
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    share = Path.home() / ".local/share/dotfiles/actions-ring"
+    parser = argparse.ArgumentParser(
+        prog="dotfiles-actions-ring-sync",
+        description="Write the dotfiles Actions Ring layouts into Logi Plugin Service.",
+    )
+    parser.add_argument("-n", "--dry-run", action="store_true", help="show what would change, write nothing")
+    parser.add_argument("--spec", type=Path, default=share / "spec.json", help="spec rendered by chezmoi")
+    parser.add_argument("--icons", type=Path, default=share / "icons", help="Tabler SVG icons")
+    parser.add_argument(
+        "--logi-root",
+        type=Path,
+        default=Path.home() / "Library/Application Support/Logi/LogiPluginService",
+        help="Logi Plugin Service data folder",
+    )
+    parser.add_argument(
+        "--backup-root",
+        type=Path,
+        default=Path.home() / ".local/state/logi-plugin-backups",
+        help="where touched app folders are copied first",
+    )
+    parser.add_argument("--no-services", action="store_true", help="do not pause or restart Logi (tests)")
+    parser.add_argument("--rsvg-convert", help="rsvg-convert binary for PNG icons, or 'none' to embed SVG")
+    return parser.parse_args(argv)
+
+
+def find_rsvg(choice: str | None) -> str | None:
+    if choice == "none":
+        return None
+    if choice:
+        return choice
+    return shutil.which("rsvg-convert") or next(
+        (p for p in ("/opt/homebrew/bin/rsvg-convert", "/usr/local/bin/rsvg-convert") if os.access(p, os.X_OK)),
+        None,
+    )
+
+
+def main(argv: list[str]) -> int:
+    sys.stdout.reconfigure(line_buffering=True)
+    args = parse_args(argv)
+    try:
+        spec = load_spec(args.spec)
+        resolver = Resolver(spec, args.icons)
+        rings = {name: resolver.ring(name) for name in spec.get("rings") or {}}
+    except SpecError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    root = args.logi_root / "Applications" / "Loupedeck72"
+    if not root.is_dir():
+        print(f"No Logi Actions Ring profiles at {root}; nothing to do.")
+        return 0
+
+    renderer = IconRenderer(args.icons, find_rsvg(args.rsvg_convert))
+    work = []
+    try:
+        for name, slots in rings.items():
+            app = spec["rings"][name]["app"]
+            app_dir = find_app_dir(root, app)
+            if app_dir is None:
+                print(
+                    f"warning: {name}: {app} is not in Logi yet. Add it in Logi Options+, "
+                    "then run dotfiles-actions-ring-sync.",
+                    file=sys.stderr,
+                )
+                continue
+            profile_dir = only_profile(app_dir)
+            profile_path = profile_dir / "ProfileInfo.json"
+            profile = read_json(profile_path)
+            mode = profile["layout"]["layoutModes"][0].get("modeName") or "main"
+            plan = Plan(resolver, spec["keyboardLayout"], int(spec.get("sequenceDelayMs") or 150), mode)
+            for pos, slot in sorted(slots.items(), key=lambda i: POSITIONS.index(i[0])):
+                plan.controls[POSITIONS.index(pos)] = plan.add(slot, f"ring:{name}", pos)
+            new, managed, notes = apply_plan(profile, plan)
+
+            icons = {ref: renderer.ict(*details) for ref, details in plan.icons.items()}
+            icon_dir = profile_dir / "ActionIcons"
+            stale = [icon_dir / f"{ref}.ict" for ref in managed - set(icons) if (icon_dir / f"{ref}.ict").exists()]
+            icon_changes = {
+                ref: data
+                for ref, data in icons.items()
+                if not (icon_dir / f"{ref}.ict").is_file() or (icon_dir / f"{ref}.ict").read_bytes() != data
+            }
+            stamp = {"lastModifiedTimeUtc": None}
+            profile_changed = {**profile, **stamp} != {**new, **stamp}
+            if not (profile_changed or icon_changes or stale):
+                print(f"{name}: up to date")
+                continue
+            new["lastModifiedTimeUtc"] = datetime.datetime.now(datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S.%fZ"
+            )
+            print(f"{name}: {'would update' if args.dry_run else 'updating'} {app_dir.name}")
+            for note in notes:
+                print(f"  {note}")
+            work.append((app_dir, profile_path, dump_json(new), icon_dir, icon_changes, stale))
+    except (SyncError, OSError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if not work:
+        print("Actions Rings are up to date.")
+        return 0
+    if args.dry_run:
+        print("Dry run: nothing written.")
+        return 0
+
+    try:
+        saved = backup([w[0] for w in work], args.backup_root)
+        print(f"Backed up to {saved}")
+        with paused_services(not args.no_services):
+            for _, profile_path, data, icon_dir, icon_changes, stale in work:
+                icon_dir.mkdir(exist_ok=True)
+                for path in stale:
+                    path.unlink()
+                for ref, icon in icon_changes.items():
+                    write_atomic(icon_dir / f"{ref}.ict", icon)
+                write_atomic(profile_path, data)
+    except (SyncError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print("Actions Rings updated.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

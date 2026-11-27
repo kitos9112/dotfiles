@@ -35,6 +35,7 @@ tasks:
       - bash tests/packages-externals.test.sh
       - bash tests/desktop-integrations.test.sh
       - bash tests/work-profile.test.sh
+      - bash tests/actions-ring.test.sh
       - bash tests/script-contracts.test.sh
       - bash tests/managed-config.test.sh
       - bash tests/repository-policy.test.sh

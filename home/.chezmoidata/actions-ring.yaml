@@ -1,0 +1,103 @@
+# Logi Actions Ring layouts (MX Master 4), written into Logi Plugin Service
+# profiles by dotfiles-actions-ring-sync. chezmoi apply runs it when this file,
+# the Ghostty commands, the work profile or the icons change (macOS desktop).
+#
+# Positions are clock faces: "12", "1:30", "3", "4:30", "6", "7:30", "9",
+# "10:30". A ring listed here is owned whole: positions it leaves out are
+# emptied. Apps not listed keep their Logi ring untouched. A ring's app must
+# already be added in Logi Options+ (the sync skips it with a warning if not).
+#
+# Every slot has a label, a Tabler icon from
+# ~/.local/share/dotfiles/actions-ring/icons, an optional accent (folder or
+# work tints the icon) and exactly one action:
+#   keys: cmd+shift+d      shortcut; modifiers cmd ctrl alt shift, and keys
+#                          a-z 0-9 return space up down left right comma period
+#                          named by their position on the keyboard (so "/" on
+#                          the Spanish layout is shift+7)
+#   sequence: [g, i]       shortcuts pressed in turn, sequenceDelayMs apart
+#   app: /Applications/X.app   open or focus an app (~ is expanded)
+#   url: https://...       open a link
+#   text: "..."            type text
+#   folder: apps           open a folder below as a sub-ring
+#   builtin: <id>          a Logi action ID, e.g. $DefaultMac___PreviousApp
+#   ghostty: t             the Ghostty command with that key (hyper+key); its
+#                          label and icon fill in when the slot omits them
+#
+# shared slots appear on every ring. Folders with fromGhosttyCommands list every
+# Ghostty command, public and work, in key order.
+#
+# The private work profile may add an actionsRing table in this format; it is
+# merged over this one (see .chezmoitemplates/work-profile).
+
+actionsRing:
+  keyboardLayout:
+    id: com.apple.keylayout.Spanish-ISO
+    lcid: 1034
+  sequenceDelayMs: 150
+
+  shared:
+    "9": { label: apps, icon: apps, accent: folder, folder: apps }
+
+  folders:
+    apps:
+      slots:
+        "12": { label: ghostty, icon: terminal-2, app: /Applications/Ghostty.app }
+        "1:30": { label: chrome, icon: brand-chrome, app: /Applications/Google Chrome.app }
+        "3": { label: gmail, icon: brand-gmail, app: "~/Applications/Chrome Apps.localized/Gmail.app" }
+        "4:30": { label: chat, icon: messages, app: "~/Applications/Chrome Apps.localized/Google Chat.app" }
+        "6": { label: last app, icon: history, builtin: $DefaultMac___PreviousApp }
+        "7:30": { label: vs code, icon: brand-vscode, app: /Applications/Visual Studio Code.app }
+        "9": { label: finder, icon: brand-finder, builtin: $DefaultMac___Finder }
+        "10:30": { label: notion, icon: brand-notion, app: /Applications/Notion.app }
+    clipboard:
+      slots:
+        "12": { label: plain, icon: clear-formatting, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___Unformat }
+        "1:30": { label: url enc, icon: link, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___UrlEncode }
+        "3": { label: UPPER, icon: letter-case-upper, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___ToUpper }
+        "4:30": { label: url dec, icon: unlink, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___UrlDecode }
+        "6": { label: lower, icon: letter-case-lower, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___ToLower }
+        "7:30": { label: Title, icon: letter-case, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___ToTitle }
+        "10:30": { label: clear, icon: clipboard-x, builtin: $@Generic___Loupedeck.GenericPlugin.ClipboardDynamicAction___Clear }
+    commands:
+      fromGhosttyCommands: true
+
+  rings:
+    general:
+      app: "@_defaultmac"
+      slots:
+        "12": { label: terminal, icon: terminal-2, keys: cmd+ctrl+alt+shift+q }
+        "1:30": { label: 1password, icon: shield-lock, keys: cmd+shift+space }
+        "3": { label: capture, icon: screenshot, keys: cmd+shift+5 }
+        "4:30": { label: clipboard, icon: clipboard-text, accent: folder, folder: clipboard }
+        "6": { label: play, icon: player-play, builtin: $DefaultMac___MediaPlayPause }
+        "7:30": { label: emoji, icon: mood-smile, keys: cmd+ctrl+space }
+        "10:30": { label: lock, icon: lock, keys: cmd+ctrl+q }
+    ghostty:
+      app: com.mitchellh.ghostty
+      slots:
+        "1:30": { label: new tab, icon: square-plus, keys: cmd+t }
+        "3": { label: split, icon: layout-columns, keys: cmd+d }
+        "4:30": { label: zoom, icon: arrows-maximize, keys: cmd+shift+return }
+        "6": { label: split down, icon: layout-rows, keys: cmd+shift+d }
+        "7:30": { label: close, icon: square-x, keys: cmd+w }
+        "10:30": { label: commands, icon: command, accent: folder, folder: commands }
+    gmail:
+      app: com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm
+      slots:
+        "12": { label: compose, icon: pencil, keys: c }
+        "1:30": { label: search, icon: search, keys: shift+7 }
+        "3": { label: reply, icon: arrow-back-up, keys: r }
+        "4:30": { label: reply all, icon: arrow-back-up-double, keys: a }
+        "6": { label: archive, icon: archive, keys: e }
+        "7:30": { label: snooze, icon: alarm-snooze, keys: b }
+        "10:30": { label: inbox, icon: inbox, sequence: [g, i] }
+    chat:
+      app: com.google.Chrome.app.pommaclcbfghclhalboakcipcmmndhcj
+      slots:
+        "12": { label: new chat, icon: message-plus, keys: cmd+shift+k }
+        "1:30": { label: search, icon: search, keys: shift+7 }
+        "3": { label: next unread, icon: message-down, keys: shift+down }
+        "4:30": { label: reply, icon: arrow-back-up, keys: r }
+        "6": { label: mentions, icon: at, sequence: [h, m] }
+        "7:30": { label: unread only, icon: filter, keys: u }
+        "10:30": { label: dms, icon: user, sequence: [h, c] }

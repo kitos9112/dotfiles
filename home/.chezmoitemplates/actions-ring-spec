@@ -1,0 +1,22 @@
+{{- /*
+Resolve the Actions Ring spec read by dotfiles-actions-ring-sync: the layout in
+.chezmoidata/actions-ring.yaml with the work profile's actionsRing merged over
+it, plus every Ghostty command (public, then work) so ghostty slots and
+fromGhosttyCommands folders resolve without the sync reading chezmoi data.
+
+Returns JSON.
+
+Usage: {{ includeTemplate "actions-ring-spec" . }}
+*/ -}}
+{{- $work := includeTemplate "work-profile" . | fromJson -}}
+{{- $spec := deepCopy (get . "actionsRing" | default dict) -}}
+{{- $spec = mergeOverwrite $spec (deepCopy (get $work "actionsRing" | default dict)) -}}
+{{- $commands := list -}}
+{{- range (get . "ghosttyCommands" | default list) -}}
+{{-   $commands = append $commands (dict "key" (toString .key) "title" .title "label" (get . "label" | default "") "icon" (get . "icon" | default "") "work" false) -}}
+{{- end -}}
+{{- range (get $work "ghosttyCommands" | default list) -}}
+{{-   $commands = append $commands (dict "key" (toString .key) "title" .title "label" (get . "label" | default "") "icon" (get . "icon" | default "") "work" true) -}}
+{{- end -}}
+{{- $_ := set $spec "ghosttyCommands" $commands -}}
+{{- $spec | toPrettyJson -}}

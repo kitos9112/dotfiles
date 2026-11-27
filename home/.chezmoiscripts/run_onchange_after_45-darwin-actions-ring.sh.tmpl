@@ -1,0 +1,25 @@
+{{- if and (eq .chezmoi.os "darwin") (eq (includeTemplate "machine-class" . | trim) "desktop") -}}
+#! /usr/bin/env bash
+{{ includeTemplate "scripts-library" . }}
+
+# Writes the Logi Actions Ring layouts from .chezmoidata/actions-ring.yaml (and
+# the private work profile) into Logi. The sync pauses Logi Options+ for a few
+# seconds, so it runs only when one of its inputs changes:
+# spec: {{ includeTemplate "actions-ring-spec" . | sha256sum }}
+# sync: {{ include "private_dot_local/private_bin/executable_dotfiles-actions-ring-sync" | sha256sum }}
+{{- $icons := list }}
+{{- range (glob (joinPath .chezmoi.sourceDir "private_dot_local/private_share/dotfiles/actions-ring/icons/*.svg")) }}
+{{-   $icons = append $icons (include . | sha256sum) }}
+{{- end }}
+# icons: {{ $icons | join "" | sha256sum }}
+
+LOGI_PROFILES="${HOME}/Library/Application Support/Logi/LogiPluginService/Applications/Loupedeck72"
+
+if [[ ! -d "${LOGI_PROFILES}" ]]; then
+  log_info "Logi Plugin Service has no Actions Ring profiles here; skipping the ring sync."
+  exit 0
+fi
+
+log_task "Syncing Logi Actions Rings"
+"${HOME}/.local/bin/dotfiles-actions-ring-sync"
+{{ end -}}
