@@ -4,8 +4,9 @@
 #
 # Positions are clock faces: "12", "1:30", "3", "4:30", "6", "7:30", "9",
 # "10:30". A ring listed here is owned whole: positions it leaves out are
-# emptied. Apps not listed keep their Logi ring untouched. A ring's app must
-# already be added in Logi Options+ (the sync skips it with a warning if not).
+# emptied. Apps not listed keep their Logi ring untouched. Logi only creates an
+# app's ring once it is added in Logi Options+ and one action is assigned on its
+# Actions Ring; until then the sync skips it with a warning.
 #
 # Every slot has a label, a Tabler icon from
 # ~/.local/share/dotfiles/actions-ring/icons, an optional accent (folder or

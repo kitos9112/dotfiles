@@ -636,8 +636,8 @@ def main(argv: list[str]) -> int:
             app_dir = find_app_dir(root, app)
             if app_dir is None:
                 print(
-                    f"warning: {name}: {app} is not in Logi yet. Add it in Logi Options+, "
-                    "then run dotfiles-actions-ring-sync.",
+                    f"warning: {name}: {app} is not in Logi yet. In Logi Options+, add it and "
+                    "assign any action on its Actions Ring, then run dotfiles-actions-ring-sync.",
                     file=sys.stderr,
                 )
                 continue
