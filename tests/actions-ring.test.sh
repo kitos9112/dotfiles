@@ -90,7 +90,7 @@ chmod +x "${RSVG_STUB}"
 
 echo "== spec =="
 render_template "${SPEC_TEMPLATE}" >"${TMP_ROOT}/public.json"
-assert_equals "chat general ghostty gmail" "$(jq -r '.rings | keys | join(" ")' "${TMP_ROOT}/public.json")" \
+assert_equals "chat chrome claude general ghostty gmail notion vscode" "$(jq -r '.rings | keys | join(" ")' "${TMP_ROOT}/public.json")" \
 	"the spec lists the General, Ghostty, Gmail and Chat rings"
 assert_equals "0" "$(jq '.ghosttyCommands | length' "${TMP_ROOT}/public.json")" \
 	"without a work profile the spec carries no Ghostty commands"

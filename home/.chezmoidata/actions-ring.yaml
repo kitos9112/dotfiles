@@ -103,3 +103,43 @@ actionsRing:
         "6": { label: mentions, icon: at, sequence: [h, m] }
         "7:30": { label: unread only, icon: filter, keys: u }
         "10:30": { label: dms, icon: user, sequence: [h, c] }
+    chrome:
+      app: "@_chromeextension"
+      slots:
+        "12": { label: new tab, icon: square-plus, keys: cmd+t }
+        "1:30": { label: search tabs, icon: search, keys: cmd+shift+a }
+        "3": { label: reload, icon: refresh, keys: cmd+r }
+        "4:30": { label: reopen tab, icon: restore, keys: cmd+shift+t }
+        "6": { label: dev tools, icon: code, keys: cmd+alt+i }
+        "7:30": { label: close tab, icon: square-x, keys: cmd+w }
+        "10:30": { label: incognito, icon: spy, keys: cmd+shift+n }
+    vscode:
+      app: "@_vscode"
+      slots:
+        "12": { label: commands, icon: command, keys: cmd+shift+p }
+        "1:30": { label: quick open, icon: file-search, keys: cmd+p }
+        "3": { label: find in files, icon: search, keys: cmd+shift+f }
+        "4:30": { label: panel, icon: layout-bottombar, keys: cmd+j }
+        "6": { label: source control, icon: git-branch, keys: ctrl+shift+g }
+        "7:30": { label: sidebar, icon: layout-sidebar, keys: cmd+b }
+        "10:30": { label: copilot, icon: sparkles, keys: ctrl+cmd+i }
+    notion:
+      app: "@_notion-d6ce0bb44e224d81"
+      slots:
+        "12": { label: new page, icon: file-plus, keys: cmd+n }
+        "1:30": { label: search, icon: search, keys: cmd+p }
+        "3": { label: comment, icon: message, keys: cmd+shift+m }
+        "4:30": { label: to-do, icon: checkbox, keys: cmd+alt+4 }
+        "6": { label: code block, icon: code, keys: cmd+alt+8 }
+        "7:30": { label: copy link, icon: link, keys: cmd+l }
+        "10:30": { label: move to, icon: folder-symlink, keys: cmd+shift+p }
+    claude:
+      app: com.anthropic.claudefordesktop
+      slots:
+        "12": { label: new chat, icon: message-plus, keys: cmd+n }
+        "1:30": { label: commands, icon: command, keys: cmd+k }
+        "3": { label: open folder, icon: folder-open, keys: cmd+shift+o }
+        "4:30": { label: reopen, icon: restore, keys: cmd+shift+t }
+        "6": { label: shortcuts, icon: keyboard, keys: cmd+shift+7 }
+        "7:30": { label: sidebar, icon: layout-sidebar, keys: cmd+b }
+        "10:30": { label: settings, icon: settings, keys: cmd+comma }
