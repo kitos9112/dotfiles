@@ -67,7 +67,7 @@ actionsRing:
     general:
       app: "@_defaultmac"
       slots:
-        "12": { label: terminal, icon: terminal-2, keys: cmd+ctrl+alt+shift+q }
+        "12": { label: ghostty, icon: terminal-2, app: /Applications/Ghostty.app }
         "1:30": { label: 1password, icon: shield-lock, keys: cmd+shift+space }
         "3": { label: capture, icon: screenshot, keys: cmd+shift+5 }
         "4:30": { label: clipboard, icon: clipboard-text, accent: folder, folder: clipboard }

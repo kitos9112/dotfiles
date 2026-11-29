@@ -131,9 +131,10 @@ assert_contains "${SYNC_OUTPUT}" "chat: com.google.Chrome.app.pommaclcbfghclhalb
 assert_contains "${SYNC_OUTPUT}" "3 o'clock: replacing 'Explore AI', set outside the sync" \
 	"slots set outside the sync are reported before they are replaced"
 
-terminal="$(slot "${GENERAL}" 0)"
-assert_equals "ControlOrCommand+Control+AltOrOption+Shift+KeyQ___1034___Cmd+Opt+Ctrl+Shift+Q___mac-12${SEP}1966123${SEP}"$'\x11'"${SEP}${LAYOUT}" \
-	"$(keyboard_key "${GENERAL}" "${terminal}")" "hyper+q is encoded like Logi records it"
+ghostty="$(slot "${GENERAL}" 0)"
+assert_equals "\$@Generic___@ExecuteApplication___/Applications/Ghostty.app||" \
+	"$(jq -r --arg n "${ghostty##*___}" '.macroCommands[] | select(.name == $n) | .actions | join(" ")' "${GENERAL}")" \
+	"the general ring's 12 o'clock slot opens Ghostty, so its own ring follows"
 assert_equals "ControlOrCommand+Control+AltOrOption+Shift+KeyT___1034___Cmd+Opt+Ctrl+Shift+T___mac-17${SEP}1966123${SEP}"$'\x14'"${SEP}${LAYOUT}" \
 	"$(keyboard_key "${GHOSTTY}" "$(slot "${GHOSTTY}" 0)")" "a ghostty slot sends that command's hyper key, as Logi records it"
 assert_equals "ControlOrCommand+KeyD___1034___Cmd+D___mac-2${SEP}1048584${SEP}d${SEP}${LAYOUT}" \
@@ -183,7 +184,7 @@ assert_equals "4289702380" "$(jq '.backgroundColor' "${apps_icon}")" \
 	"the hover background is the slot accent (folder purple)"
 assert_equals "4293958011" "$(jq '.backgroundColor' "${GHOSTTY%/*}/ActionIcons/$(slot "${GHOSTTY}" 0).ict")" \
 	"work slots hover in the work accent"
-assert_equals "4278879487" "$(jq '.backgroundColor' "${GENERAL%/*}/ActionIcons/${terminal}.ict")" \
+assert_equals "4278879487" "$(jq '.backgroundColor' "${GENERAL%/*}/ActionIcons/${ghostty}.ict")" \
 	"plain slots hover in focus-ring blue"
 apps_tile="${GENERAL%/*}/ActionImages/${apps}.png"
 assert_file_exists "${apps_tile}" "each slot also gets an Options+ action image named after its action"
