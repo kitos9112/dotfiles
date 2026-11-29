@@ -21,6 +21,7 @@ LOGI="${TMP_ROOT}/logi"
 RINGS="${LOGI}/Applications/Loupedeck72"
 BACKUPS="${TMP_ROOT}/backups"
 FAKE_HOME="${TMP_ROOT}/home"
+RSVG_STUB="${TMP_ROOT}/rsvg-convert"
 SEP='#¤%&+?'
 LAYOUT='com.apple.keylayout.Spanish-ISO'
 GMAIL_APP='com.google.Chrome.app.fmgjjmmmlfnkbppncabfkddbjimcfncm'
@@ -78,10 +79,14 @@ keyboard_key() {
 run_sync() {
 	set +e
 	SYNC_OUTPUT="$(HOME="${FAKE_HOME}" python3 "${SYNC}" --spec "$1" --icons "${ICONS}" --logi-root "${LOGI}" \
-		--backup-root "${BACKUPS}" --no-services --rsvg-convert none "${@:2}" 2>&1)"
+		--backup-root "${BACKUPS}" --no-services --rsvg-convert "${RSVG_STUB}" "${@:2}" 2>&1)"
 	SYNC_STATUS=$?
 	set -e
 }
+
+# Passes the SVG through, so the tests can read what would be rendered.
+printf '#!/usr/bin/env bash\nexec cat\n' >"${RSVG_STUB}"
+chmod +x "${RSVG_STUB}"
 
 echo "== spec =="
 render_template "${SPEC_TEMPLATE}" >"${TMP_ROOT}/public.json"
@@ -170,6 +175,20 @@ assert_contains "$(jq -r '.items[] | select(.itemType == "Image") | .image | @ba
 assert_contains "$(jq -r '.items[] | select(.itemType == "Image") | .image | @base64d' \
 	"${GHOSTTY%/*}/ActionIcons/$(slot "${GHOSTTY}" 0).ict")" \
 	'stroke="#F0997B"' "work slots are tinted with the work accent"
+assert_contains "$(jq -r '.items[] | select(.itemType == "Image") | .image | @base64d' "${apps_icon}")" \
+	'<circle cx="96" cy="96" r="80" fill="#000000"/>' "the icon image carries its own dark disc, short of the edge"
+assert_equals "true" "$(jq '.items[] | select(.itemType == "Image") | .area.isFullScreen' "${apps_icon}")" \
+	"the icon image spans the slot"
+assert_equals "4289702380" "$(jq '.backgroundColor' "${apps_icon}")" \
+	"the hover background is the slot accent (folder purple)"
+assert_equals "4293958011" "$(jq '.backgroundColor' "${GHOSTTY%/*}/ActionIcons/$(slot "${GHOSTTY}" 0).ict")" \
+	"work slots hover in the work accent"
+assert_equals "4278879487" "$(jq '.backgroundColor' "${GENERAL%/*}/ActionIcons/${terminal}.ict")" \
+	"plain slots hover in focus-ring blue"
+apps_tile="${GENERAL%/*}/ActionImages/${apps}.png"
+assert_file_exists "${apps_tile}" "each slot also gets an Options+ action image named after its action"
+assert_contains "$(cat "${apps_tile}")" '<circle cx="96" cy="96" r="80" fill="#000000"/>' \
+	"the action image is the same disc"
 assert_file_exists "${BACKUPS}" "touched app folders are backed up first"
 
 echo "== idempotency and drift =="
@@ -189,6 +208,7 @@ assert_equals "null" "$(slot "${GHOSTTY}" 0)" "dropping the work profile empties
 assert_equals "0" "$(jq '[.profileActions[] | select(.displayName == "wk")] | length' "${GHOSTTY}")" \
 	"actions the sync no longer needs are removed"
 assert_file_absent "${GHOSTTY%/*}/ActionIcons/${work_slot}.ict" "their icons are removed too"
+assert_file_absent "${GHOSTTY%/*}/ActionImages/${work_slot}.png" "and so are their ring images"
 
 echo "== invalid specs =="
 before="$(cksum "${GENERAL}" "${GHOSTTY}" "${GMAIL}")"
@@ -226,6 +246,11 @@ items = json.load(open(sys.argv[1]))["items"]
 image = next(i["image"] for i in items if i["itemType"] == "Image")
 print(base64.b64decode(image).startswith(b"\x89PNG"))' "${apps_icon}")" \
 		"icons are PNG when rsvg-convert is available"
+	assert_equals "192x192" "$(python3 -c 'import struct, sys
+data = open(sys.argv[1], "rb").read()
+assert data.startswith(b"\x89PNG")
+print("%dx%d" % struct.unpack(">II", data[16:24]))' "${apps_tile}")" \
+		"ring images are 192 px PNGs like the ones Options+ writes"
 fi
 
 echo "== apply hook =="

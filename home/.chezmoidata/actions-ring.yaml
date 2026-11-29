@@ -9,8 +9,9 @@
 # Actions Ring; until then the sync skips it with a warning.
 #
 # Every slot has a label, a Tabler icon from
-# ~/.local/share/dotfiles/actions-ring/icons, an optional accent (folder or
-# work tints the icon) and exactly one action:
+# ~/.local/share/dotfiles/actions-ring/icons drawn on a black disc, an optional
+# accent (folder or work tints the icon and its hover ring; plain slots hover
+# blue) and exactly one action:
 #   keys: cmd+shift+d      shortcut; modifiers cmd ctrl alt shift, and keys
 #                          a-z 0-9 return space up down left right comma period
 #                          named by their position on the keyboard (so "/" on

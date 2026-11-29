@@ -18,6 +18,7 @@ import copy
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -33,11 +34,14 @@ KEY_SEP = "#¤%&+?"
 ACTIONS = ("keys", "sequence", "app", "url", "text", "folder", "builtin", "ghostty")
 SLOT_FIELDS = {"label", "icon", "accent"}
 ACCENTS = {"": "#E2E2E2", "folder": "#AFA9EC", "work": "#F0997B"}
+HOVER = {"": "#0A84FF", "folder": "#AFA9EC", "work": "#F0997B"}
 HYPER = "cmd+ctrl+alt+shift"
-ICON_PX = 128
+TILE_PX = 192
+TILE_GLYPH_PX = 108
+DISC = "#000000"
+DISC_RADIUS_PX = 80
 FONT = "EB Garamond"
 WHITE = 0xFFFFFFFF
-BLACK = 0xFF000000
 
 PLUGIN_SERVICE = "LogiPluginService.app/Contents/MacOS/LogiPluginService$"
 PLUGIN_SERVICE_BUNDLE = "com.logi.pluginservice"
@@ -385,36 +389,55 @@ class IconRenderer:
     def __init__(self, icons_dir: Path, rsvg: str | None):
         self.icons_dir = icons_dir
         self.rsvg = rsvg
-        self.cache: dict[tuple, str] = {}
+        self.cache: dict[tuple, bytes] = {}
 
-    def image(self, icon: str, accent: str) -> str:
+    def disc_svg(self, icon: str, accent: str) -> str:
+        svg = (self.icons_dir / f"{icon}.svg").read_text(encoding="utf-8")
+        svg = svg.replace('stroke="currentColor"', f'stroke="{ACCENTS[accent]}"')
+        root = re.match(r"\s*<svg\b[^>]*>", svg)
+        if root is None:
+            raise SyncError(f"icon {icon}.svg does not start with an <svg> element")
+        inset = (TILE_PX - TILE_GLYPH_PX) // 2
+        head = re.sub(r'\s(?:width|height|x|y)="[^"]*"', "", root.group(0))
+        head = head.replace("<svg", f'<svg x="{inset}" y="{inset}" width="{TILE_GLYPH_PX}" height="{TILE_GLYPH_PX}"', 1)
+        half = TILE_PX // 2
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{TILE_PX}" height="{TILE_PX}" '
+            f'viewBox="0 0 {TILE_PX} {TILE_PX}"><circle cx="{half}" cy="{half}" r="{DISC_RADIUS_PX}" fill="{DISC}"/>'
+            f"{head}{svg[root.end():]}</svg>"
+        )
+
+    def disc(self, icon: str, accent: str) -> bytes:
+        """The ring draws only this image until hover, then fills the slot with the background
+        colour behind it, so the disc stops short of the edge to leave that hover ring visible."""
         key = (icon, accent)
         if key not in self.cache:
-            svg = (self.icons_dir / f"{icon}.svg").read_text(encoding="utf-8")
-            svg = svg.replace('stroke="currentColor"', f'stroke="{ACCENTS[accent]}"')
-            data = svg.encode()
+            svg = self.disc_svg(icon, accent).encode()
             if self.rsvg:
-                data = subprocess.run(
-                    [self.rsvg, "-w", str(ICON_PX), "-h", str(ICON_PX)],
-                    input=data,
-                    capture_output=True,
-                    check=True,
+                svg = subprocess.run(
+                    [self.rsvg, "-w", str(TILE_PX), "-h", str(TILE_PX)], input=svg, capture_output=True, check=True
                 ).stdout
-            self.cache[key] = base64.b64encode(data).decode()
+            self.cache[key] = svg
         return self.cache[key]
+
+    def files(self, ref: str, icon: str, label: str, accent: str) -> dict[str, bytes]:
+        files = {f"ActionIcons/{ref}.ict": self.ict(icon, label, accent)}
+        if self.rsvg:
+            files[f"ActionImages/{ref}.png"] = self.disc(icon, accent)
+        return files
 
     def ict(self, icon: str, label: str, accent: str) -> bytes:
         document = {
-            "backgroundColor": BLACK,
+            "backgroundColor": 0xFF000000 | int(HOVER[accent].lstrip("#"), 16),
             "items": [
                 {
-                    "image": self.image(icon, accent),
+                    "image": base64.b64encode(self.disc(icon, accent)).decode(),
                     "imageFileName": None,
                     "imageColor": WHITE,
                     "imageRotation": "None",
                     "isVisible": True,
                     "itemType": "Image",
-                    "area": {"x": 17, "y": 0, "width": 65, "height": 65},
+                    "area": {"x": 0, "y": 0, "width": 100, "height": 100, "isFullScreen": True},
                 },
                 {
                     "text": label,
@@ -650,13 +673,19 @@ def main(argv: list[str]) -> int:
                 plan.controls[POSITIONS.index(pos)] = plan.add(slot, f"ring:{name}", pos)
             new, managed, notes = apply_plan(profile, plan)
 
-            icons = {ref: renderer.ict(*details) for ref, details in plan.icons.items()}
-            icon_dir = profile_dir / "ActionIcons"
-            stale = [icon_dir / f"{ref}.ict" for ref in managed - set(icons) if (icon_dir / f"{ref}.ict").exists()]
+            icons = {}
+            for ref, details in plan.icons.items():
+                icons.update(renderer.files(ref, *details))
+            stale = [
+                path
+                for ref in managed - set(plan.icons)
+                for path in (profile_dir / f"ActionIcons/{ref}.ict", profile_dir / f"ActionImages/{ref}.png")
+                if path.exists()
+            ]
             icon_changes = {
-                ref: data
-                for ref, data in icons.items()
-                if not (icon_dir / f"{ref}.ict").is_file() or (icon_dir / f"{ref}.ict").read_bytes() != data
+                profile_dir / rel: data
+                for rel, data in icons.items()
+                if not (profile_dir / rel).is_file() or (profile_dir / rel).read_bytes() != data
             }
             stamp = {"lastModifiedTimeUtc": None}
             profile_changed = {**profile, **stamp} != {**new, **stamp}
@@ -669,7 +698,7 @@ def main(argv: list[str]) -> int:
             print(f"{name}: {'would update' if args.dry_run else 'updating'} {app_dir.name}")
             for note in notes:
                 print(f"  {note}")
-            work.append((app_dir, profile_path, dump_json(new), icon_dir, icon_changes, stale))
+            work.append((app_dir, profile_path, dump_json(new), icon_changes, stale))
     except (SyncError, OSError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -685,12 +714,12 @@ def main(argv: list[str]) -> int:
         saved = backup([w[0] for w in work], args.backup_root)
         print(f"Backed up to {saved}")
         with paused_services(not args.no_services):
-            for _, profile_path, data, icon_dir, icon_changes, stale in work:
-                icon_dir.mkdir(exist_ok=True)
+            for _, profile_path, data, icon_changes, stale in work:
                 for path in stale:
                     path.unlink()
-                for ref, icon in icon_changes.items():
-                    write_atomic(icon_dir / f"{ref}.ict", icon)
+                for path, icon in icon_changes.items():
+                    path.parent.mkdir(exist_ok=True)
+                    write_atomic(path, icon)
                 write_atomic(profile_path, data)
     except (SyncError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
