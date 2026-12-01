@@ -144,7 +144,16 @@ jobs:
       - name: Install chezmoi
         run: |
           mkdir -p "${RUNNER_TEMP}/bin"
-          sh -c "$(curl -fsLS https://get.chezmoi.io/lb)" -- -b "${RUNNER_TEMP}/bin"
+          installer="${RUNNER_TEMP}/install-chezmoi.sh"
+          for attempt in 1 2 3; do
+            if curl -fsLS https://get.chezmoi.io/lb -o "${installer}" \
+              && sh "${installer}" -b "${RUNNER_TEMP}/bin"; then
+              exit 0
+            fi
+            echo "::warning::chezmoi install attempt ${attempt} failed"
+            sleep $((attempt * 10))
+          done
+          exit 1
 
       - name: Apply dotfiles to a temporary home
         run: |
