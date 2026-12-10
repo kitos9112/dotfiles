@@ -62,6 +62,10 @@ install_tool "Claude Code" install_claude
 log_task "Installing opencode (${OPENCODE_CHANNEL})"
 install_tool opencode install_opencode
 
+{{ if eq .chezmoi.os "darwin" -}}
+log_info "Codex comes from the Homebrew cask on macOS, so npm is not used for it"
+{{- else -}}
 log_task "Installing Codex (${CODEX_PACKAGE}@${CODEX_VERSION})"
 install_tool Codex install_codex
+{{- end }}
 {{- end -}}

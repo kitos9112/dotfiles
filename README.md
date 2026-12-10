@@ -394,7 +394,7 @@ Bootstrap order on Linux, after the 1Password repository and keys are in place:
 | `run_onchange_after_25-install-ghostty` | Ghostty deb, desktop only |
 | `run_onchange_after_30-gnome-settings` | `dconf load` of the committed settings |
 | `run_onchange_after_35-refresh-font-cache` | `fc-cache` after the Nerd Font external lands |
-| `run_onchange_after_40-install-ai-clis` | `claude`, `opencode` and `codex` |
+| `run_onchange_after_40-install-ai-clis` | `claude`, `opencode` and `codex` (on macOS `codex` comes from the Homebrew cask instead) |
 
 ### AI CLI defaults
 
