@@ -15,3 +15,7 @@ item = "Home RSA@4096"
 vault = "Private"
 
 
+
+[[ssh-keys]]
+item = "hass agent SSH"
+vault = "hass-agents"
