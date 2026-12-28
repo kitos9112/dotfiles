@@ -5,7 +5,7 @@ version: "3"
 
 vars:
   RENOVATE_LOCAL_CONFIG: "tests/renovate-bot/local-config.js"
-  RENOVATE_IMAGE: "renovate/renovate:45.19.2@sha256:d336f4437be755d01b251d05b8fbf0f88176d9702157a4399079c0ee50c4d386"
+  RENOVATE_IMAGE: "renovate/renovate:45.32.5@sha256:96a5f517a981449ae2096c5c773056b333909859c26de77a5231af22511254ec"
 
 dotenv: ["~/.env"]
 
