@@ -6,7 +6,7 @@ set -ev -o pipefail
 # brew manifest sha256: {{ .packages.brew | toJson | sha256sum }}
 
 # 1. Install Homebrew
-which -a brew || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/e09ddecb4d4f4a3e776c00c62e010276133d1eed/install.sh)"
+which -a brew || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/505b0489423fa7403b36f1e9e2f491586e2a54e5/install.sh)"
 brew="/opt/homebrew/bin/brew"
 $brew --version
 
